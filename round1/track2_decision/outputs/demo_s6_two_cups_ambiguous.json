@@ -50,7 +50,43 @@
     "prior_experience_ids": [],
     "current_run_memory": []
   },
-  "output": null,
-  "status": "not_implemented",
-  "note": "parse_mission"
+  "output": {
+    "mission": {
+      "goal": "find cup",
+      "required_evidence": "photo",
+      "constraints": [],
+      "finish": "",
+      "missing_or_ambiguous": [
+        "whether to return",
+        "which cup"
+      ]
+    },
+    "decision": {
+      "action": {
+        "action": "STOP_AND_REPORT",
+        "report": {
+          "found": false,
+          "question": "which cup do you mean?",
+          "cups_seen": [
+            "red cup on dining_table",
+            "green cup on shelf"
+          ],
+          "missing": [
+            "whether to return",
+            "which cup"
+          ]
+        }
+      },
+      "reason": "The mission is unclear about which cup, and two or more cup detections are visible.",
+      "confidence": 0.5,
+      "unknowns": [
+        "whether to return",
+        "which cup"
+      ],
+      "source": "rules",
+      "format_problems": []
+    }
+  },
+  "status": "ok",
+  "note": ""
 }

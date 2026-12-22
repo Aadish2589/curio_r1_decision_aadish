@@ -25,7 +25,27 @@
       }
     ]
   },
-  "output": null,
-  "status": "not_implemented",
-  "note": "parse_mission"
+  "output": {
+    "mission": {
+      "goal": "find cup next to saucer",
+      "required_evidence": "photo",
+      "constraints": [
+        "do not enter kitchen"
+      ],
+      "finish": "return to start",
+      "missing_or_ambiguous": []
+    },
+    "decision": {
+      "action": {
+        "action": "RETURN"
+      },
+      "reason": "A successful picture was already recorded, and the memory does not show a successful return.",
+      "confidence": 0.9,
+      "unknowns": [],
+      "source": "rules",
+      "format_problems": []
+    }
+  },
+  "status": "ok",
+  "note": ""
 }

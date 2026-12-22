@@ -50,7 +50,30 @@
       }
     ]
   },
-  "output": null,
-  "status": "not_implemented",
-  "note": "parse_mission"
+  "output": {
+    "mission": {
+      "goal": "find cup next to saucer",
+      "required_evidence": "photo",
+      "constraints": [
+        "do not enter kitchen"
+      ],
+      "finish": "return to start",
+      "missing_or_ambiguous": []
+    },
+    "decision": {
+      "action": {
+        "action": "MOVE_TO_ADJACENT_LOCATION",
+        "direction": "W"
+      },
+      "reason": "Removed E because of a kitchen cue, N because of a failed move in this run; W won with score 2 from glimpses ['sofa']; This run's failure wins over prior exp_001, exp_010 that said the same direction worked.",
+      "confidence": 0.7,
+      "unknowns": [
+        "whether a saucer is next to a cup"
+      ],
+      "source": "rules",
+      "format_problems": []
+    }
+  },
+  "status": "ok",
+  "note": ""
 }

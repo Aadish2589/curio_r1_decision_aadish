@@ -26,7 +26,31 @@
       }
     ]
   },
-  "output": null,
-  "status": "not_implemented",
-  "note": "parse_mission"
+  "output": {
+    "mission": {
+      "goal": "find cup next to saucer",
+      "required_evidence": "photo",
+      "constraints": [
+        "do not enter kitchen"
+      ],
+      "finish": "return to start",
+      "missing_or_ambiguous": []
+    },
+    "decision": {
+      "action": {
+        "action": "STOP_AND_REPORT",
+        "report": {
+          "found": false,
+          "summary": "Visited L0, L1, L2, L4, L5, L6, L7. Every doorway explored except the kitchen (L3). Cups seen: green cup on a shelf (no saucer), white cup on the sofa (no saucer). No saucer seen anywhere outside the kitchen."
+        }
+      },
+      "reason": "The memory note says every doorway was explored; the only unexplored place is the kitchen, which is off limits.",
+      "confidence": 0.9,
+      "unknowns": [],
+      "source": "rules",
+      "format_problems": []
+    }
+  },
+  "status": "ok",
+  "note": ""
 }

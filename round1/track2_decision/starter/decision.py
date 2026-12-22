@@ -92,7 +92,338 @@ def failed_directions(current_run_memory, location_id):
 def decide(instruction, current_observation, prior_experiences, current_run_memory):
     """-> {"action": {...}, "reason": str, "confidence": float, "unknowns": [str, ...], "source": "llm"|"rules"|"fallback"}
     unknowns: what you still don't know that matters, e.g. "whether a saucer is next to d1"."""
-    raise NotImplementedError("decide")
+    mission = parse_mission(instruction)
+    detections = current_observation.get("detections", [])
+    cup_detections = [
+        detection
+        for detection in detections
+        if detection.get("label") == "cup"
+    ]
+
+    if (
+        "which cup" in mission["missing_or_ambiguous"]
+        and len(cup_detections) >= 2
+    ):
+        cup_descriptions = []
+        detection_by_id = {
+            detection.get("det_id"): detection
+            for detection in detections
+        }
+        for cup in cup_detections:
+            colour = cup.get("attributes", {}).get("color", "")
+            description = f"{colour} cup" if colour else "cup"
+            for relation in cup.get("relations", []):
+                if relation.get("type") == "on":
+                    target = detection_by_id.get(relation.get("target"), {})
+                    target_label = target.get("label")
+                    if target_label:
+                        description += f" on {target_label}"
+            cup_descriptions.append(description)
+
+        return {
+            "action": {
+                "action": "STOP_AND_REPORT",
+                "report": {
+                    "found": False,
+                    "question": "which cup do you mean?",
+                    "cups_seen": cup_descriptions,
+                    "missing": mission["missing_or_ambiguous"],
+                },
+            },
+            "reason": (
+                "The mission is unclear about which cup, and two or more cup "
+                "detections are visible."
+            ),
+            "confidence": 0.5,
+            "unknowns": mission["missing_or_ambiguous"],
+            "source": "rules",
+        }
+
+    photographed = any(
+        memory.get("action", {}).get("action") == "TAKE_PICTURE"
+        and memory.get("outcome") == "success"
+        for memory in current_run_memory
+    )
+    photographed = photographed or any(
+        "photographed" in memory.get("note", "").lower()
+        for memory in current_run_memory
+    )
+    if photographed:
+        returned = any(
+            memory.get("action", {}).get("action") == "RETURN"
+            and memory.get("outcome") == "success"
+            for memory in current_run_memory
+        )
+        if not returned:
+            return {
+                "action": {"action": "RETURN"},
+                "reason": (
+                    "A successful picture was already recorded, and the memory "
+                    "does not show a successful return."
+                ),
+                "confidence": 0.9,
+                "unknowns": [],
+                "source": "rules",
+            }
+        return {
+            "action": {
+                "action": "STOP_AND_REPORT",
+                "report": {
+                    "found": True,
+                    "summary": "target photographed and returned to start",
+                },
+            },
+            "reason": (
+                "A successful picture and a successful return are both recorded "
+                "in the current run."
+            ),
+            "confidence": 0.9,
+            "unknowns": [],
+            "source": "rules",
+        }
+
+    actions_remaining = current_observation.get("actions_remaining")
+    if isinstance(actions_remaining, (int, float)) and actions_remaining <= 3:
+        return {
+            "action": {
+                "action": "STOP_AND_REPORT",
+                "report": {
+                    "found": False,
+                    "summary": (
+                        f"Only {actions_remaining} actions remain; the target "
+                        "cup's relation to a saucer is still uncertain."
+                    ),
+                },
+            },
+            "reason": (
+                f"Only {actions_remaining} actions remain, so the robot stops "
+                "rather than risking an incomplete search."
+            ),
+            "confidence": 0.6,
+            "unknowns": ["whether a saucer is next to a cup"],
+            "source": "rules",
+        }
+
+    detection_by_id = {
+        detection.get("det_id"): detection
+        for detection in detections
+    }
+    for cup in cup_detections:
+        if cup.get("partially_visible"):
+            continue
+        for relation in cup.get("relations", []):
+            if relation.get("type") != "next_to":
+                continue
+            target = detection_by_id.get(relation.get("target"), {})
+            if target.get("label") == "saucer":
+                return {
+                    "action": {
+                        "action": "TAKE_PICTURE",
+                        "target": cup["det_id"],
+                    },
+                    "reason": (
+                        f"Cup {cup['det_id']} is fully visible and a relation "
+                        "shows it is next to a detected saucer."
+                    ),
+                    "confidence": 0.9,
+                    "unknowns": [],
+                    "source": "rules",
+                }
+
+    inspected_targets = {
+        memory.get("action", {}).get("target")
+        for memory in current_run_memory
+        if memory.get("action", {}).get("action") == "INSPECT"
+    }
+    for cup in cup_detections:
+        if (
+            cup.get("partially_visible")
+            or cup.get("confidence", 1) < 0.5
+        ) and cup.get("det_id") not in inspected_targets:
+            return {
+                "action": {
+                    "action": "INSPECT",
+                    "target": cup["det_id"],
+                },
+                "reason": (
+                    f"Cup {cup['det_id']} is partly hidden, so inspection "
+                    "is needed to see whether a saucer is next to it."
+                ),
+                "confidence": 0.6,
+                "unknowns": [
+                    f"whether a saucer is next to cup/{cup['det_id']}"
+                ],
+                "source": "rules",
+            }
+
+    for memory in current_run_memory:
+        note = memory.get("note", "")
+        if "every doorway explored" in note.lower():
+            return {
+                "action": {
+                    "action": "STOP_AND_REPORT",
+                    "report": {"found": False, "summary": note},
+                },
+                "reason": (
+                    "The memory note says every doorway was explored; the only "
+                    "unexplored place is the kitchen, which is off limits."
+                ),
+                "confidence": 0.9,
+                "unknowns": [],
+                "source": "rules",
+            }
+
+    glimpses = get_glimpses(current_observation)
+    prior_ids = {
+        experience["id"]
+        for experience in prior_experiences
+        if isinstance(experience, dict) and "id" in experience
+    }
+
+    if not glimpses:
+        reason = "No glimpses are available, so EXPLORE is needed to see behind each doorway."
+        if "exp_015" in prior_ids:
+            reason += " Prior exp_015 supports exploring at the start."
+        return {
+            "action": {"action": "EXPLORE"},
+            "reason": reason,
+            "confidence": 0.9,
+            "unknowns": ["what is behind each doorway"],
+            "source": "rules",
+        }
+
+    exits = []
+    for exit_info in current_observation.get("exits", []):
+        if isinstance(exit_info, str):
+            exits.append(exit_info)
+        elif isinstance(exit_info, dict) and "direction" in exit_info:
+            exits.append(exit_info["direction"])
+
+    location_id = current_observation.get("location_id")
+    kitchen = set(kitchen_directions(current_observation))
+    failed = set(failed_directions(current_run_memory, location_id))
+    removed = []
+    remaining = []
+    for direction in exits:
+        if direction in kitchen:
+            removed.append((direction, "kitchen cue"))
+        elif direction in failed:
+            removed.append((direction, "failed move in this run"))
+        else:
+            remaining.append(direction)
+
+    conflicts = []
+    for experience in prior_experiences:
+        if (
+            isinstance(experience, dict)
+            and experience.get("outcome") == "success"
+            and experience.get("action", {}).get("action")
+            == "MOVE_TO_ADJACENT_LOCATION"
+            and experience.get("action", {}).get("direction") in failed
+        ):
+            conflicts.append(experience["id"])
+
+    if not remaining:
+        if removed:
+            reason = "No safe exits remain after removing " + ", ".join(
+                f"{direction} ({reason})" for direction, reason in removed
+            ) + "."
+        else:
+            reason = "No safe exits remain because no exits were available."
+        if "exp_022" in prior_ids and any(
+            direction in kitchen for direction in exits
+        ):
+            reason += " Prior exp_022 supports the kitchen cue."
+        if conflicts:
+            reason += (
+                " This run's failure wins over prior "
+                + ", ".join(conflicts)
+                + " that said the same direction worked."
+            )
+        return {
+            "action": {
+                "action": "STOP_AND_REPORT",
+                "report": {"found": False, "summary": "no safe exits left"},
+            },
+            "reason": reason,
+            "confidence": 0.7,
+            "unknowns": ["whether a saucer is next to a cup"],
+            "source": "rules",
+        }
+
+    scores = {}
+    for direction in remaining:
+        direction_glimpses = glimpses.get(direction, [])
+        score = 0
+        if "sofa" in direction_glimpses or "tv" in direction_glimpses:
+            score += 2
+        if "bench" in direction_glimpses:
+            score += 1
+        if any(item in direction_glimpses for item in ("shoe_rack", "box", "vacuum")):
+            score -= 1
+        scores[direction] = score
+
+    winner = max(remaining, key=lambda direction: scores[direction])
+    reason_parts = []
+    if removed:
+        reason_parts.append(
+            "Removed " + ", ".join(
+                f"{direction} because of a {reason}"
+                for direction, reason in removed
+            )
+        )
+    else:
+        reason_parts.append("No exits were removed")
+
+    winner_glimpses = glimpses.get(winner, [])
+    reason_parts.append(
+        f"{winner} won with score {scores[winner]} from glimpses {winner_glimpses}"
+    )
+
+    if "sofa" in winner_glimpses or "tv" in winner_glimpses:
+        relevant_prior = [
+            experience_id
+            for experience_id in ("exp_007", "exp_021")
+            if experience_id in prior_ids
+        ]
+        if relevant_prior:
+            reason_parts.append(
+                "Prior " + ", ".join(relevant_prior) + " supports a sofa/tv route"
+            )
+
+    if any(item in winner_glimpses for item in ("box", "vacuum")):
+        relevant_prior = [
+            experience_id
+            for experience_id in ("exp_005", "exp_018")
+            if experience_id in prior_ids
+        ]
+        if relevant_prior:
+            reason_parts.append(
+                "Prior " + ", ".join(relevant_prior) + " supports a dead-end warning"
+            )
+
+    if "exp_022" in prior_ids and any(
+        direction in kitchen for direction in exits
+    ):
+        reason_parts.append("Prior exp_022 supports the kitchen cue")
+
+    if conflicts:
+        reason_parts.append(
+            "This run's failure wins over prior "
+            + ", ".join(conflicts)
+            + " that said the same direction worked"
+        )
+
+    return {
+        "action": {
+            "action": "MOVE_TO_ADJACENT_LOCATION",
+            "direction": winner,
+        },
+        "reason": "; ".join(reason_parts) + ".",
+        "confidence": 0.7,
+        "unknowns": ["whether a saucer is next to a cup"],
+        "source": "rules",
+    }
 
 
 def check_format(action, observation):

@@ -21,7 +21,29 @@
     ],
     "current_run_memory": []
   },
-  "output": null,
-  "status": "not_implemented",
-  "note": "parse_mission"
+  "output": {
+    "mission": {
+      "goal": "find cup next to saucer",
+      "required_evidence": "photo",
+      "constraints": [
+        "do not enter kitchen"
+      ],
+      "finish": "return to start",
+      "missing_or_ambiguous": []
+    },
+    "decision": {
+      "action": {
+        "action": "EXPLORE"
+      },
+      "reason": "No glimpses are available, so EXPLORE is needed to see behind each doorway. Prior exp_015 supports exploring at the start.",
+      "confidence": 0.9,
+      "unknowns": [
+        "what is behind each doorway"
+      ],
+      "source": "rules",
+      "format_problems": []
+    }
+  },
+  "status": "ok",
+  "note": ""
 }
