@@ -57,6 +57,38 @@ def parse_mission(instruction):
     }
 
 
+def get_glimpses(observation):
+    if "glimpses" in observation:
+        return observation["glimpses"]
+    last_outcome = observation.get("last_outcome", {})
+    if "glimpses" in last_outcome:
+        return last_outcome["glimpses"]
+    return {}
+
+
+def kitchen_directions(observation):
+    glimpses = get_glimpses(observation)
+    kitchen = ("fridge", "stove", "sink")
+    return [
+        direction
+        for direction, glimpse_list in glimpses.items()
+        if any(item in kitchen for item in glimpse_list)
+    ]
+
+
+def failed_directions(current_run_memory, location_id):
+    directions = []
+    for memory in current_run_memory:
+        action = memory.get("action", {})
+        if (
+            memory.get("location_id") == location_id
+            and action.get("action") == "MOVE_TO_ADJACENT_LOCATION"
+            and memory.get("outcome") == "failed"
+        ):
+            directions.append(action["direction"])
+    return directions
+
+
 def decide(instruction, current_observation, prior_experiences, current_run_memory):
     """-> {"action": {...}, "reason": str, "confidence": float, "unknowns": [str, ...], "source": "llm"|"rules"|"fallback"}
     unknowns: what you still don't know that matters, e.g. "whether a saucer is next to d1"."""
