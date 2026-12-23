@@ -61,7 +61,7 @@
         "action": "INSPECT",
         "target": "d1"
       },
-      "reason": "Cup d1 is partly hidden, so inspection is needed to see whether a saucer is next to it.",
+      "reason": "Cup d1 is partly hidden, so inspection is needed to determine whether a saucer next to it.",
       "confidence": 0.6,
       "unknowns": [
         "whether a saucer is next to cup/d1"

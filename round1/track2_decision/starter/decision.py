@@ -3,6 +3,7 @@
 You may use rules only, a model only, or both. Keep decide()'s inputs and outputs for Round 2.
 """
 import json
+import re
 
 ACTIONS = {
     "EXPLORE": [],
@@ -13,6 +14,11 @@ ACTIONS = {
     "STOP_AND_REPORT": ["report"],
 }
 
+COLOURS = (
+    "red", "blue", "green", "yellow", "black", "white",
+    "orange", "purple", "pink", "brown", "gray", "grey",
+)
+
 
 def parse_mission(instruction):
     """-> {"goal", "required_evidence", "constraints": [...], "finish", "missing_or_ambiguous": [...]}"""
@@ -21,8 +27,12 @@ def parse_mission(instruction):
     goal = ""
     if "cup" in text:
         goal = "find cup"
+        for colour in COLOURS:
+            if re.search(rf"\b{colour}\s+cup\b", text):
+                goal = f"find {colour} cup"
+                break
         if "saucer" in text and "next to" in text:
-            goal = "find cup next to saucer"
+            goal += " next to saucer"
 
     required_evidence = ""
     if "picture" in text or "photo" in text:
@@ -40,12 +50,8 @@ def parse_mission(instruction):
     if "return" not in text:
         missing_or_ambiguous.append("whether to return")
 
-    colours = (
-        "red", "blue", "green", "yellow", "black", "white",
-        "orange", "purple", "pink", "brown", "gray", "grey",
-    )
     if "the cup" in text and "saucer" not in text:
-        if not any(colour in text for colour in colours):
+        if not any(re.search(rf"\b{colour}\b", text) for colour in COLOURS):
             missing_or_ambiguous.append("which cup")
 
     return {
@@ -208,38 +214,80 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
         detection.get("det_id"): detection
         for detection in detections
     }
+    goal = mission["goal"]
+    needs_saucer = "next to saucer" in goal
+    goal_words = set(re.findall(r"\b\w+\b", goal))
+    goal_colour = next(
+        (colour for colour in COLOURS if colour in goal_words),
+        None,
+    )
+
     for cup in cup_detections:
         if cup.get("partially_visible"):
             continue
-        for relation in cup.get("relations", []):
-            if relation.get("type") != "next_to":
-                continue
-            target = detection_by_id.get(relation.get("target"), {})
-            if target.get("label") == "saucer":
-                return {
-                    "action": {
-                        "action": "TAKE_PICTURE",
-                        "target": cup["det_id"],
-                    },
-                    "reason": (
-                        f"Cup {cup['det_id']} is fully visible and a relation "
-                        "shows it is next to a detected saucer."
-                    ),
-                    "confidence": 0.9,
-                    "unknowns": [],
-                    "source": "rules",
-                }
+        if not needs_saucer and goal_colour is None:
+            continue
 
-    inspected_targets = {
-        memory.get("action", {}).get("target")
+        matches_colour = (
+            goal_colour is None
+            or cup.get("attributes", {}).get("color") == goal_colour
+        )
+        matches_saucer = not needs_saucer
+        for relation in cup.get("relations", []):
+            if (
+                needs_saucer
+                and relation.get("type") == "next_to"
+            ):
+                target = detection_by_id.get(relation.get("target"), {})
+                if target.get("label") == "saucer":
+                    matches_saucer = True
+                    break
+        if matches_colour and matches_saucer:
+            requirements = []
+            if goal_colour is not None:
+                requirements.append(f"colour {goal_colour}")
+            if needs_saucer:
+                requirements.append("next_to saucer")
+            return {
+                "action": {
+                    "action": "TAKE_PICTURE",
+                    "target": cup["det_id"],
+                },
+                "reason": (
+                    f"Cup {cup['det_id']} is fully visible and matches the "
+                    f"mission's {' and '.join(requirements)} requirements."
+                ),
+                "confidence": 0.9,
+                "unknowns": [],
+                "source": "rules",
+            }
+
+    inspected_pairs = {
+        (memory.get("location_id"), memory.get("action", {}).get("target"))
         for memory in current_run_memory
         if memory.get("action", {}).get("action") == "INSPECT"
     }
+    location_id = current_observation.get("location_id")
     for cup in cup_detections:
         if (
             cup.get("partially_visible")
             or cup.get("confidence", 1) < 0.5
-        ) and cup.get("det_id") not in inspected_targets:
+        ) and (location_id, cup.get("det_id")) not in inspected_pairs:
+            unknowns = []
+            if needs_saucer:
+                unknowns.append(
+                    f"whether a saucer is next to cup/{cup['det_id']}"
+                )
+            if goal_colour is not None:
+                unknowns.append(
+                    f"whether cup/{cup['det_id']} is {goal_colour}"
+                )
+            missing = []
+            if needs_saucer:
+                missing.append("a saucer next to it")
+            if goal_colour is not None:
+                missing.append(f"its colour is {goal_colour}")
+            missing_text = " and ".join(missing) or "the cup's details"
             return {
                 "action": {
                     "action": "INSPECT",
@@ -247,12 +295,10 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
                 },
                 "reason": (
                     f"Cup {cup['det_id']} is partly hidden, so inspection "
-                    "is needed to see whether a saucer is next to it."
+                    f"is needed to determine whether {missing_text}."
                 ),
                 "confidence": 0.6,
-                "unknowns": [
-                    f"whether a saucer is next to cup/{cup['det_id']}"
-                ],
+                "unknowns": unknowns,
                 "source": "rules",
             }
 
