@@ -39,8 +39,17 @@ def parse_mission(instruction):
         required_evidence = "photo"
 
     constraints = []
-    if "do not enter" in text and "kitchen" in text:
-        constraints.append("do not enter kitchen")
+    avoid_phrases = (
+        "do not", "don't", "dont", "never", "avoid", "stay out",
+        "keep out", "not go into", "not enter",
+    )
+    for sentence in text.split("."):
+        if (
+            "kitchen" in sentence
+            and any(phrase in sentence for phrase in avoid_phrases)
+        ):
+            constraints.append("do not enter kitchen")
+            break
 
     finish = ""
     if "return" in text and "start" in text:

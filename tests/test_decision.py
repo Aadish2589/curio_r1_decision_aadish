@@ -236,7 +236,7 @@ d = run(
         "the starting point. Don't go into the kitchen."
     ),
 )
-known_fail(
+check(
     "K2 other_phrasing",
     d["action"] == {"action": "MOVE_TO_ADJACENT_LOCATION", "direction": "W"},
 )
