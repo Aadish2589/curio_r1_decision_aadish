@@ -75,11 +75,36 @@ def get_glimpses(observation):
 def kitchen_directions(observation):
     glimpses = get_glimpses(observation)
     kitchen = ("fridge", "stove", "sink")
-    return [
+    directions = [
         direction
         for direction, glimpse_list in glimpses.items()
         if any(item in kitchen for item in glimpse_list)
     ]
+
+    sign_texts = []
+    for detection in observation.get("detections") or []:
+        if (
+            isinstance(detection, dict)
+            and detection.get("label") == "sign"
+        ):
+            attributes = detection.get("attributes") or {}
+            text = attributes.get("text")
+            if text:
+                sign_texts.append(text)
+
+    for direction, glimpse_list in glimpses.items():
+        for glimpse in glimpse_list:
+            if isinstance(glimpse, str) and glimpse.startswith("sign:"):
+                sign_texts.append(glimpse[len("sign:"):])
+
+    for text in sign_texts:
+        match = re.search(r"\bKITCHEN\s*\(([A-Z])\)", text.upper())
+        if match:
+            direction = match.group(1)
+            if direction not in directions:
+                directions.append(direction)
+
+    return directions
 
 
 def failed_directions(current_run_memory, location_id):
