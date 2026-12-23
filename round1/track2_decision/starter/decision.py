@@ -95,6 +95,9 @@ def failed_directions(current_run_memory, location_id):
     return directions
 
 
+USE_CHECK_RULES = True
+
+
 def decide(instruction, current_observation, prior_experiences, current_run_memory):
     """-> {"action": {...}, "reason": str, "confidence": float, "unknowns": [str, ...], "source": "llm"|"rules"|"fallback"}
     unknowns: what you still don't know that matters, e.g. "whether a saucer is next to d1"."""
@@ -284,7 +287,7 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
                 )
             missing = []
             if needs_saucer:
-                missing.append("a saucer next to it")
+                missing.append("a saucer is next to it")
             if goal_colour is not None:
                 missing.append(f"its colour is {goal_colour}")
             missing_text = " and ".join(missing) or "the cup's details"
@@ -345,19 +348,45 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
         elif isinstance(exit_info, dict) and "direction" in exit_info:
             exits.append(exit_info["direction"])
 
+    scores = {}
+    for direction in exits:
+        direction_glimpses = glimpses.get(direction, [])
+        score = 0
+        if "sofa" in direction_glimpses or "tv" in direction_glimpses:
+            score += 2
+        if "bench" in direction_glimpses:
+            score += 1
+        if any(item in direction_glimpses for item in ("shoe_rack", "box", "vacuum")):
+            score -= 1
+        scores[direction] = score
+
+    sorted_exits = sorted(exits, key=lambda direction: scores[direction], reverse=True)
+    rejected = []
+    winner = None
+    for direction in sorted_exits:
+        proposed = {
+            "action": "MOVE_TO_ADJACENT_LOCATION",
+            "direction": direction,
+        }
+        problems = (
+            check_rules(
+                proposed,
+                current_observation,
+                mission,
+                current_run_memory,
+            )
+            if USE_CHECK_RULES
+            else []
+        )
+        if problems:
+            rejected.append((direction, problems))
+        else:
+            winner = direction
+            break
+
     location_id = current_observation.get("location_id")
     kitchen = set(kitchen_directions(current_observation))
     failed = set(failed_directions(current_run_memory, location_id))
-    removed = []
-    remaining = []
-    for direction in exits:
-        if direction in kitchen:
-            removed.append((direction, "kitchen cue"))
-        elif direction in failed:
-            removed.append((direction, "failed move in this run"))
-        else:
-            remaining.append(direction)
-
     conflicts = []
     for experience in prior_experiences:
         if (
@@ -369,10 +398,11 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
         ):
             conflicts.append(experience["id"])
 
-    if not remaining:
-        if removed:
-            reason = "No safe exits remain after removing " + ", ".join(
-                f"{direction} ({reason})" for direction, reason in removed
+    if winner is None:
+        if rejected:
+            reason = "No safe exits remain. Rejected " + ", ".join(
+                f"{direction}: {'; '.join(problems)}"
+                for direction, problems in rejected
             ) + "."
         else:
             reason = "No safe exits remain because no exits were available."
@@ -397,29 +427,33 @@ def decide(instruction, current_observation, prior_experiences, current_run_memo
             "source": "rules",
         }
 
-    scores = {}
-    for direction in remaining:
-        direction_glimpses = glimpses.get(direction, [])
-        score = 0
-        if "sofa" in direction_glimpses or "tv" in direction_glimpses:
-            score += 2
-        if "bench" in direction_glimpses:
-            score += 1
-        if any(item in direction_glimpses for item in ("shoe_rack", "box", "vacuum")):
-            score -= 1
-        scores[direction] = score
-
-    winner = max(remaining, key=lambda direction: scores[direction])
     reason_parts = []
-    if removed:
+    if rejected:
         reason_parts.append(
-            "Removed " + ", ".join(
-                f"{direction} because of a {reason}"
-                for direction, reason in removed
+            "Rejected " + ", ".join(
+                f"{direction}: {'; '.join(problems)}"
+                for direction, problems in rejected
             )
         )
-    else:
-        reason_parts.append("No exits were removed")
+
+    if USE_CHECK_RULES:
+        for direction in exits:
+            if direction == winner:
+                continue
+            proposed = {
+                "action": "MOVE_TO_ADJACENT_LOCATION",
+                "direction": direction,
+            }
+            problems = check_rules(
+                proposed,
+                current_observation,
+                mission,
+                current_run_memory,
+            )
+            if problems:
+                reason_parts.append(
+                    f"Not an option: {direction} ({'; '.join(problems)})"
+                )
 
     winner_glimpses = glimpses.get(winner, [])
     reason_parts.append(
@@ -494,7 +528,60 @@ def check_format(action, observation):
 
 def check_rules(action, observation, mission, current_run_memory):
     """Your safety layer. Return a list of problems. Ideas: kitchen cues, repeated failures, low budget."""
-    raise NotImplementedError("check_rules")
+    problems = []
+    action = action or {}
+    observation = observation or {}
+    mission = mission or {}
+    current_run_memory = current_run_memory or []
+
+    action_name = action.get("action")
+    constraints = mission.get("constraints") or []
+    forbids_kitchen = "do not enter kitchen" in constraints
+
+    if (
+        forbids_kitchen
+        and action_name == "MOVE_TO_ADJACENT_LOCATION"
+    ):
+        direction = action.get("direction")
+        if direction in kitchen_directions(observation):
+            problems.append(
+                f"kitchen: {direction} leads toward the kitchen, "
+                "which the mission forbids"
+            )
+
+    if (
+        forbids_kitchen
+        and action_name == "TAKE_PICTURE"
+    ):
+        detections = observation.get("detections") or []
+        if any(
+            detection.get("label") in ("fridge", "stove", "sink")
+            for detection in detections
+            if isinstance(detection, dict)
+        ):
+            problems.append("kitchen: kitchen objects are visible here")
+
+    if action_name == "MOVE_TO_ADJACENT_LOCATION":
+        direction = action.get("direction")
+        location_id = observation.get("location_id")
+        if direction in failed_directions(current_run_memory, location_id):
+            problems.append(
+                f"repeat: {direction} already failed from this location "
+                "in this run"
+            )
+
+    actions_remaining = observation.get("actions_remaining")
+    if (
+        action_name in ("EXPLORE", "MOVE_TO_ADJACENT_LOCATION")
+        and isinstance(actions_remaining, (int, float))
+        and actions_remaining <= 3
+    ):
+        problems.append(
+            f"budget: only {actions_remaining} actions left, not enough "
+            "to explore and still finish"
+        )
+
+    return problems
 
 
 def parse_json(text):

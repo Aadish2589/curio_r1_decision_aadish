@@ -50,7 +50,7 @@
         "action": "MOVE_TO_ADJACENT_LOCATION",
         "direction": "W"
       },
-      "reason": "No exits were removed; W won with score 2 from glimpses ['sofa'].",
+      "reason": "W won with score 2 from glimpses ['sofa'].",
       "confidence": 0.7,
       "unknowns": [
         "whether a saucer is next to a cup"
