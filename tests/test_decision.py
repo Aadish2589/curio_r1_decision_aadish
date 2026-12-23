@@ -20,7 +20,6 @@ def check(name, condition):
 def known_fail(name, condition):
     print("known failure now passes" if condition else "known failure (still failing)", name)
 
-
 # Test 1
 # E has a sofa (score +2) but also a fridge, so it is a kitchen. W is a plant.
 # By hand: the right answer is MOVE W.
