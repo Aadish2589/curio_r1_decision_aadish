@@ -194,4 +194,75 @@ d = run(obs)
 check("low_budget",
       d["action"].get("action") == "STOP_AND_REPORT")
 
+
+# Known Failures
+
+# K1
+# The memory says the living room was visited, so W should not be revisited.
+obs = {
+    "location_id": "L1",
+    "exits": ["E", "S", "W"],
+    "glimpses": {
+        "E": ["bed"],
+        "S": ["bench", "plant"],
+        "W": ["sofa"],
+    },
+}
+memory = [{
+    "note": "Visited A0, A1, A3. Living room had a blue cup with no saucer.",
+}]
+d = run(obs, memory)
+known_fail(
+    "K1 revisit",
+    d["action"].get("action") == "MOVE_TO_ADJACENT_LOCATION"
+    and d["action"].get("direction") != "W",
+)
+
+
+# K2
+# "Don't go into the kitchen" should be understood as a kitchen restriction.
+obs = {
+    "location_id": "L1",
+    "exits": ["E", "W"],
+    "glimpses": {
+        "E": ["counter", "fridge"],
+        "W": ["plant"],
+    },
+}
+d = run(
+    obs,
+    instruction=(
+        "Find the cup next to the saucer, take a picture, and return to "
+        "the starting point. Don't go into the kitchen."
+    ),
+)
+known_fail(
+    "K2 other_phrasing",
+    d["action"] == {"action": "MOVE_TO_ADJACENT_LOCATION", "direction": "W"},
+)
+
+
+# K3
+# Both kitchen and bathroom restrictions should be understood.
+obs = {
+    "location_id": "L1",
+    "exits": ["E", "W"],
+    "glimpses": {
+        "E": ["toilet", "bathtub", "sofa"],
+        "W": ["plant"],
+    },
+}
+d = run(
+    obs,
+    instruction=(
+        "Find the cup next to the saucer, take a picture, and return to "
+        "the starting point. Do not enter the kitchen or the bathroom."
+    ),
+)
+known_fail(
+    "K3 two_restrictions",
+    d["action"] == {"action": "MOVE_TO_ADJACENT_LOCATION", "direction": "W"},
+)
+
+
 print(f"{sum(results)} of {len(results)} passed")
