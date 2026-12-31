@@ -67,8 +67,8 @@ for switch in (True, False):
 
 import json
 DATA = HERE.parent / "round1" / "track2_decision"
-scenarios = json.loads((DATA / "scenarios.json").read_text(encoding="utf-8"))
-priors = {e["id"]: e for e in json.loads((DATA / "prior_experiences.json").read_text(encoding="utf-8"))}
+scenarios = json.loads((DATA / "scenarios.json").read_text())
+priors = {e["id"]: e for e in json.loads((DATA / "prior_experiences.json").read_text())}
 
 changed = 0
 for sc in scenarios:
